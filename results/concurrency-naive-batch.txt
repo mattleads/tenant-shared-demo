@@ -1,0 +1,12 @@
+# The first IndexNotesHandler (BatchHandlerTrait, one UPDATE per flush, no tenant bookkeeping) on a --concurrency=2
+# worker with notes of three tenants in the batch, 30 Nov 2026. The flush ran with the tenant of one batched message
+# (tenant 2222…) and marked the rows with the other tenants' ids in that tenant's database.
+
+07:28:47 pid=61977 tenant=11111111 note 32 connects=1 open=1
+07:28:47 pid=61977 tenant=33333333 note 28 connects=2 open=2
+07:28:47 pid=61993 tenant=22222222 note 33 connects=1 open=1
+07:28:58 pid=61977 tenant=22222222 indexed 32,28,33 connects=3 open=3
+
+tenant 11111111: 32 index me | 33 index me            (nothing indexed: its note 32 was marked in tenant 2222…'s database)
+tenant 22222222: 28 park INDEXED | 32 during warm probe INDEXED | 33 index me INDEXED | 34 index me
+tenant 33333333: 28 index me | 29 index me            (nothing indexed: its note 28 was marked in tenant 2222…'s database)

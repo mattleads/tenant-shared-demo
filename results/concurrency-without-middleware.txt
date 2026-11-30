@@ -1,0 +1,10 @@
+# A --concurrency=2 worker on Symfony 8.2.0 with the TenantMiddleware removed from the bus, 30 Nov 2026:
+# TenantWorkerListener sets the tenant on WorkerMessageReceivedEvent, which fires in the parent process, so the
+# handlers in the children see no tenant. Two notes, one per tenant, then their retries.
+
+[info] Received message App\Message\NoteCreated
+[warning] Error thrown while handling message App\Message\NoteCreated. Sending for retry #1 using 1015 ms delay. Error: "Handling "App\Message\NoteCreated" failed: No tenant is set for this request or message"
+[info] Received message App\Message\NoteCreated
+[info] Received message App\Message\IndexNote
+[warning] Error thrown while handling message App\Message\NoteCreated. Sending for retry #1 using 930 ms delay. Error: "Handling "App\Message\NoteCreated" failed: No tenant is set for this request or message"
+[warning] Error thrown while handling message App\Message\IndexNote. Sending for retry #1 using 904 ms delay. Error: "Handling "App\Message\IndexNote" failed: No tenant is set for this request or message"

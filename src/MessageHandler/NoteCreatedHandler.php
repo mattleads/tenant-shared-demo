@@ -4,6 +4,8 @@ namespace App\MessageHandler;
 
 use App\Message\NoteCreated;
 use App\Repository\NoteRepository;
+use App\Tenant\Messenger\HandledLog;
+use Doctrine\DBAL\Connection;
 use App\Tenant\TenantContext;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -14,6 +16,7 @@ final class NoteCreatedHandler
     public function __construct(
         private readonly NoteRepository $notes,
         private readonly EntityManagerInterface $em,
+        private readonly Connection $connection,
     ) {
     }
 
@@ -25,5 +28,6 @@ final class NoteCreatedHandler
 
         $note->markProcessed(gethostname().':'.getmypid());
         $this->em->flush();
+        HandledLog::line('note '.$message->noteId, $this->connection);
     }
 }

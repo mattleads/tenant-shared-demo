@@ -1,6 +1,6 @@
 # tenant-shared-demo
 
-One Symfony 8.1 codebase that runs two ways:
+One Symfony codebase (8.1 in parts 1 and 2, 8.2 in part 3) that runs two ways:
 
 - **dedicated** (`TENANT_MODE=single`): one deployment per tenant, as most database-per-tenant apps run today;
 - **shared** (`TENANT_MODE=multi`): one deployment serves every tenant placed on it, each request and each queued
@@ -127,3 +127,28 @@ PG_SSLMODE=disable scripts/bench.sh   # same without SSL negotiation on connect
 transaction guard. Results of the run used in the article: `bench/results-2026-11-12-sslmode-prefer.md`.
 
 State that must not outlive a request is cleared on `kernel.terminate`: the tenant context, and a transaction a controller left open by throwing between `beginTransaction()` and `commit()`. Doctrine's reset recreates the entity manager but keeps the connection, so without the rollback the worker's next request would run inside that transaction, or hit the transaction guard when it is for another tenant. The rollback logs a warning; `TwoTenantIsolationTest` covers it with one kernel serving two requests.
+
+## Part 3: one parallel worker for every tenant (Symfony 8.2)
+
+The companion of the third article, on `messenger:consume --concurrency`, which Symfony 8.2 added. The parent process
+fetches, acks and retries; the handlers run in child processes booted through `bin/console`. Three things followed
+for a shared deployment, each with a scenario in `scripts/concurrency.sh` (about three minutes, output in
+`results/concurrency.txt`):
+
+- **The tenant must travel with the envelope.** `TenantWorkerListener` sets the tenant on `WorkerMessageReceivedEvent`,
+  which fires in the parent, so the handlers in the children saw no tenant and every message retried
+  (`results/concurrency-without-middleware.txt`). `TenantMiddleware` sets it again from the `TenantStamp`, in the
+  process that runs the handlers; the listener stays for the retry and failure sends, which happen in the parent.
+- **A tenant's slow first message holds the other tenants.** The worker runs the first message of each class alone,
+  as a probe, and holds the next messages of that class until it returns. The affinity key is bus, transport and
+  class; it knows nothing about tenants. On a cold worker, tenant A's 20 s job held B's and C's 1 s jobs for 21 s
+  and, through the in-flight cap, B's note for 23 s. Warm, the same load ran at once.
+- **A batch can cross tenants.** A batching class is pinned to one child, so one batch holds messages of several
+  tenants, and the flush is dispatched with the envelope of one of them. The first `IndexNotesHandler` marked rows
+  of other tenants' ids in that tenant's database (`results/concurrency-naive-batch.txt`). The handler now
+  remembers the tenant each message arrived for and flushes one UPDATE per tenant. A batched message is exempt from
+  the in-flight cap (`TENANT_INFLIGHT_EXEMPT`): it is acked only when the batch flushes, and the parent's idle flush
+  waits 30 s.
+
+The per-message service reset in a child clears the entity manager and keeps the DBAL connection, so
+`tenantConnections=16` still pays: six notes over three tenants in one child opened three connections, not six.

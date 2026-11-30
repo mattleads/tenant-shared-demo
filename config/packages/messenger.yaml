@@ -5,6 +5,12 @@ framework:
     messenger:
         failure_transport: failed
 
+        buses:
+            messenger.bus.default:
+                middleware:
+                    # The tenant for the handlers, set in the process that runs them (see TenantMiddleware).
+                    - App\Tenant\Messenger\TenantMiddleware
+
         transports:
             async:
                 dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
@@ -21,3 +27,4 @@ framework:
         routing:
             'App\Message\NoteCreated': async
             'App\Message\SlowJob': async
+            'App\Message\IndexNote': async

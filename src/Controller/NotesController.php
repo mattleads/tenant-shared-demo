@@ -3,6 +3,7 @@
 namespace App\Controller;
 
 use App\Entity\Note;
+use App\Message\IndexNote;
 use App\Message\NoteCreated;
 use App\Message\SlowJob;
 use App\Repository\NoteRepository;
@@ -67,6 +68,7 @@ final class NotesController extends AbstractController
         $em->flush();
 
         $bus->dispatch(new NoteCreated($note->getId()));
+        $bus->dispatch(new IndexNote($note->getId()));
 
         return $this->json($note->toArray(), 201);
     }

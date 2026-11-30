@@ -81,7 +81,9 @@ final class MultiTenantTransport implements TransportInterface, KeepaliveReceive
             }
             foreach ($received as $envelope) {
                 $this->next = ($this->next + $i + 1) % $count;
-                $this->fairUse?->took($uuid, $this->kind);
+                if ($this->fairUse?->counts($envelope->getMessage())) {
+                    $this->fairUse->took($uuid, $this->kind);
+                }
 
                 return [$envelope->withoutAll(TenantStamp::class)->with(new TenantStamp($uuid))];
             }
@@ -96,7 +98,7 @@ final class MultiTenantTransport implements TransportInterface, KeepaliveReceive
         try {
             $this->receiver($uuid)->ack($envelope);
         } finally {
-            $this->fairUse?->done($uuid, $this->kind);
+            $this->release($envelope, $uuid);
         }
     }
 
@@ -106,7 +108,7 @@ final class MultiTenantTransport implements TransportInterface, KeepaliveReceive
         try {
             $this->receiver($uuid)->reject($envelope);
         } finally {
-            $this->fairUse?->done($uuid, $this->kind);
+            $this->release($envelope, $uuid);
         }
     }
 
@@ -132,6 +134,13 @@ final class MultiTenantTransport implements TransportInterface, KeepaliveReceive
         }
 
         return $total;
+    }
+
+    private function release(Envelope $envelope, string $uuid): void
+    {
+        if ($this->fairUse?->counts($envelope->getMessage())) {
+            $this->fairUse->done($uuid, $this->kind);
+        }
     }
 
     private function tenantOf(Envelope $envelope): string

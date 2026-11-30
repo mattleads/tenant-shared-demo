@@ -10,6 +10,10 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * handled at once, across every shared process. Its other messages wait on its own stream, so one busy tenant cannot
  * hold every worker; nothing is dropped or failed.
  *
+ * A message handled in a batch is exempt (TENANT_INFLIGHT_EXEMPT, message classes separated by commas): it is acked
+ * when its batch flushes, so counting it would hold the tenant's slot for as long as the batch waits, up to the
+ * worker's own 30 s idle flush, and the cap is meant to bound handling time, not waiting time.
+ *
  * An in-flight count expires three minutes after its last sign of life. Workers run with --keepalive, which refreshes
  * it while a long message is handled, so a worker that dies mid-message blocks its tenant's queue for minutes, not
  * forever.
@@ -26,7 +30,16 @@ class FairUse
         private readonly string $redisUrl,
         #[Autowire('%env(int:TENANT_INFLIGHT_CAP)%')]
         private readonly int $cap = 1,
+        /** @var list<class-string> */
+        #[Autowire('%env(csv:TENANT_INFLIGHT_EXEMPT)%')]
+        private readonly array $exempt = [],
     ) {
+    }
+
+    /** Whether a message counts towards its tenant's cap. */
+    public function counts(object $message): bool
+    {
+        return !\in_array($message::class, $this->exempt, true);
     }
 
     public function canTake(string $tenant, string $kind): bool
