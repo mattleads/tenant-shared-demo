@@ -26,6 +26,7 @@ services:
             - '../src/Tenant/TenantConnection.php'
             - '../src/Tenant/Messenger/TenantStamp.php'
             - '../src/Tenant/Messenger/MultiTenantTransport.php'
+            - '../src/Tenant/Messenger/MultiTenantDoctrineTransport.php'
 
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones

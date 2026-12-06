@@ -1,0 +1,59 @@
+symfony/messenger v8.2.0, PHP 8.4.22, PostgreSQL 16.15, 2026-12-06 UTC, APP_ENV=prod
+
+== 1. A request that crashes after dispatching: the note rolls back; does the message?
+-- Redis streams
+   POST /notes with crash:true -> HTTP 500
+   queue right after the request: redis stream entries 1, table rows 0
+   notes added: 0; messages that reached a handler:
+   16:38:02.099 pid=38750 tenant=11111111 indexed 1598 for 11111111 connects=1 open=1
+   worker log: 1 'Note ... not found' errors (the handler, then two retries); failed rows in A's database: +1
+-- queue table
+   POST /notes with crash:true -> HTTP 500
+   queue right after the request: redis stream entries 0, table rows 0
+   notes added: 0; messages that reached a handler:
+   worker log: 0 'Note ... not found' errors (the handler, then two retries); failed rows in A's database: +0
+
+== 2. What a POST /notes costs the request: two dispatches per note, no worker running (ab -n 200 -c 1, php -S)
+-- Redis streams
+   Requests per second:    46.80 [#/sec] (mean)
+   Time per request:       21.366 [ms] (mean)
+     50%     20
+     99%     77
+-- queue table
+   Requests per second:    51.84 [#/sec] (mean)
+   Time per request:       19.289 [ms] (mean)
+     50%     18
+     99%     34
+
+== 3. Sixty notes over three tenants queued, then one shared worker drains them: time from worker start to the last note processed
+-- Redis streams, tenantConnections=16
+   all 60 notes processed 1.15 s after the worker was started (its boot included); handled.log spans 16:38:42.954 to 16:38:43.190
+   backends on the tenant databases while handling: 11111111=1, 22222222=1, 33333333=1
+   last handled line: 16:38:43.190 pid=40081 tenant=22222222 indexed 354,355,356 for 22222222 connects=3 open=3
+-- queue table, tenantConnections=16
+   all 60 notes processed 1.95 s after the worker was started (its boot included); handled.log spans 16:38:51.167 to 16:38:51.700
+   backends on the tenant databases while handling: 11111111=1, 22222222=1, 33333333=1
+   last handled line: 16:38:51.700 pid=40428 tenant=22222222 indexed 374,375,376 for 22222222 connects=3 open=3
+-- queue table, tenantConnections=1 (a reconnect on every switch)
+   all 60 notes processed 2.45 s after the worker was started (its boot included); handled.log spans 16:39:00.062 to 16:39:01.727
+   backends on the tenant databases while handling: 33333333=1
+   last handled line: 16:39:01.727 pid=40781 tenant=22222222 indexed 394,395,396 for 22222222 connects=147 open=1
+-- Redis streams, tenantConnections=16, --concurrency=4
+   all 60 notes processed 2.44 s after the worker was started (its boot included); handled.log spans 16:39:09.592 to 16:39:11.027
+   backends on the tenant databases while handling: 11111111=4, 22222222=3, 33333333=4
+   last handled line: 16:39:11.027 pid=41210 tenant=33333333 indexed 401,402,403 for 33333333 connects=3 open=3
+-- queue table, tenantConnections=16, --concurrency=4
+   all 60 notes processed 2.50 s after the worker was started (its boot included); handled.log spans 16:39:19.215 to 16:39:20.562
+   backends on the tenant databases while handling: 11111111=3, 22222222=4, 33333333=5
+   last handled line: 16:39:20.562 pid=41600 tenant=22222222 indexed 434,435,436 for 22222222 connects=3 open=3
+
+== 4. An idle shared worker: what polling costs with 3 tenants and with 30, and how long the last tenant's note waits
+   30 tenant(s), 0 failed, 4.3 s
+   one XREADGROUP with BLOCK 1 on an empty stream takes: 99 ms on average over 20 (redis hz=10)
+   Redis streams, 3 tenants, tenantConnections=16: in 10 s idle, 30 XREADGROUP calls, 0 queue SELECTs, 0 database connects, worker CPU time 0:00.30; five notes for the last tenant, 1.3 s apart, were processed after 0.89 1.24 1.30 0.83 1.24 s
+   Redis streams, 30 tenants, tenantConnections=16: in 10 s idle, 102 XREADGROUP calls, 0 queue SELECTs, 0 database connects, worker CPU time 0:00.33; five notes for the last tenant, 1.3 s apart, were processed after 0.48 3.46 3.38 3.41 3.40 s
+   queue table, 3 tenants, tenantConnections=16: in 10 s idle, 0 XREADGROUP calls, 30 queue SELECTs, 0 database connects, worker CPU time 0:00.32; five notes for the last tenant, 1.3 s apart, were processed after 0.89 0.87 0.84 0.80 0.88 s
+   queue table, 30 tenants, tenantConnections=16: in 10 s idle, 0 XREADGROUP calls, 300 queue SELECTs, 299 database connects, worker CPU time 0:01.54; five notes for the last tenant, 1.3 s apart, were processed after 1.30 1.31 1.20 1.24 1.28 s
+   queue table, 30 tenants, tenantConnections=64: in 10 s idle, 0 XREADGROUP calls, 300 queue SELECTs, 0 database connects, worker CPU time 0:00.46; five notes for the last tenant, 1.3 s apart, were processed after 0.87 1.29 0.40 0.92 0.86 s
+
+done: results/queue-table.txt
