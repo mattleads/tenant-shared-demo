@@ -91,10 +91,11 @@ needs its own copies of these per tenant; the shared one needs one set per place
 | Database follows the tenant | `src/Tenant/TenantConnection.php` (DBAL `wrapper_class`) |
 | Cache follows the tenant | `src/Tenant/TenantAwareCache.php` (decorates `cache.app`) |
 | Workers read every tenant's stream | `src/Tenant/Messenger/MultiTenantTransport.php`, `…Factory.php` |
+| Workers read every tenant's queue table (part 4) | `src/Tenant/Messenger/MultiTenantDoctrineTransport.php`, `…Factory.php` |
 | Worker sets and clears the tenant | `src/Tenant/Messenger/TenantWorkerListener.php`, `TenantStamp.php` |
 | Per-tenant in-flight cap | `src/Tenant/Messenger/FairUse.php` |
 | Migrate every tenant, one process each | `src/Command/TenantsMigrateCommand.php` |
-| Tests against two real tenants | `tests/TwoTenantIsolationTest.php` (`bin/phpunit`, after `scripts/demo.sh` placed and migrated the tenants) |
+| Tests against two real tenants | `tests/TwoTenantIsolationTest.php`, `tests/TenantQueueTableTest.php` (`bin/phpunit`, after `scripts/demo.sh` placed and migrated the tenants) |
 
 ## Notes
 
@@ -152,3 +153,34 @@ for a shared deployment, each with a scenario in `scripts/concurrency.sh` (about
 
 The per-message service reset in a child clears the entity manager and keeps the DBAL connection, so
 `tenantConnections=16` still pays: six notes over three tenants in one child opened three connections, not six.
+
+## Part 4: the queue in each tenant's own database
+
+The companion of the fourth article. Every tenant already has its own PostgreSQL database; with Symfony's Doctrine
+transport the queue can live there too, as the `messenger_messages` table that the failure transport has used since
+part 1. `MESSENGER_TRANSPORT_DSN=doctrine://default?queue_name=main` does it on a dedicated deployment, and
+`tenant-doctrine://default?kind=main` (`MultiTenantDoctrineTransport`) on a shared one: one Doctrine transport over the
+one `TenantConnection`, with the tenant set around every fetch, ack and send, polling the placed tenants in rotation as
+the Redis `tenant-multi://` transport does. Broker-specific transport options moved from `messenger.yaml` into the
+DSNs, so one config serves both brokers.
+
+`scripts/queue-table.sh` compares the two on the three tenants of `shared-1`, plus thirty more on `shared-many`
+(about five minutes, output in `results/queue-table.txt`; `SCENARIOS="1 4"` runs a subset):
+
+- **A request that crashes after dispatching.** `POST /notes` now writes the note and dispatches its two messages in
+  one transaction (`crash: true` throws after the dispatch). On Redis the stream entry survives the rollback: the
+  worker handles a note that does not exist, retries it twice and parks it in the failed queue. On the queue table
+  the messages roll back with the note.
+- **What the dispatch costs the request**, `ab` against `php -S`, two inserts in the request's transaction against
+  two `XADD`s.
+- **Sixty notes over three tenants drained by one worker**, with kept connections, with a reconnect on every switch
+  (`tenantConnections=1`: 147 connects for 60 notes), and with `--concurrency=4`.
+- **An idle worker polling 3 and 30 tenants.** `XREADGROUP ... BLOCK 1` on an empty stream returns after about
+  100 ms, not 1 ms, because Redis checks blocked clients' timeouts at `hz` (10 per second), so a pass over thirty
+  tenants takes three seconds and a message for the last tenant waits that long. The queue table polls thirty tenants
+  in a quarter of a second, but only if the worker keeps a connection per tenant (`tenantConnections` at least the
+  number of tenants it serves); below that, every poll is a reconnect.
+
+Also fixed in this part: `TenantMiddleware` now puts back the tenant it found instead of clearing it. On a plain worker
+(no `--concurrency`) the listener and the middleware run in the same process, and clearing left the failure-transport
+send of a failed message without a tenant.

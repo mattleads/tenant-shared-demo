@@ -18,6 +18,10 @@ use Symfony\Component\Messenger\Middleware\StackInterface;
  * travels with the envelope, the listener does not. Without --concurrency both run in the same process and agree.
  *
  * Entities of the previous tenant are dropped when the tenant changes; TenantConnection reconnects on the next query.
+ *
+ * On a plain worker the listener and this middleware run in the same process, so the middleware puts back what it
+ * found rather than clearing: the failure transport (doctrine://default, the tenant's own table) sends after the
+ * handler failed, and clearing here would leave that send without a tenant.
  */
 final class TenantMiddleware implements MiddlewareInterface
 {
@@ -37,11 +41,12 @@ final class TenantMiddleware implements MiddlewareInterface
             $this->em->clear();
         }
         $this->last = $stamp->tenant;
+        $previous = TenantContext::has() ? TenantContext::current() : null;
         TenantContext::set(new Tenant($stamp->tenant));
         try {
             return $stack->next()->handle($envelope, $stack);
         } finally {
-            TenantContext::clear();
+            $previous !== null ? TenantContext::set($previous) : TenantContext::clear();
         }
     }
 }

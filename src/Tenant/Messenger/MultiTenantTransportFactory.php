@@ -34,6 +34,9 @@ final class MultiTenantTransportFactory implements TransportFactoryInterface
         parse_str($parts['query'] ?? '', $query);
         $kind = (string) ($query['kind'] ?? 'main');
         unset($query['kind'], $options['transport_name']);
+        // Every shared worker reads under its own consumer name (Supervisor's process name in production).
+        $query['consumer'] ??= $options['consumer'] ?? $_SERVER['MESSENGER_CONSUMER_NAME'] ?? null;
+        $query['claim_interval'] ??= 30000;
 
         // Only what Symfony's Redis Connection accepts.
         $accepted = array_flip([...array_keys((new \ReflectionClassConstant(Connection::class, 'DEFAULT_OPTIONS'))->getValue()), 'host', 'port']);

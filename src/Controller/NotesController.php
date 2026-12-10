@@ -64,11 +64,18 @@ final class NotesController extends AbstractController
             return $this->json(['error' => 'body is required'], 422);
         }
         $note = new Note($body);
-        $em->persist($note);
-        $em->flush();
-
-        $bus->dispatch(new NoteCreated($note->getId()));
-        $bus->dispatch(new IndexNote($note->getId()));
+        // The note and the messages about it are one transaction. On a queue that lives in the tenant's database the
+        // dispatch joins it and they commit or roll back together; on Redis the stream entry is written at once.
+        // `crash: true` throws after the dispatch, before the commit, to show the difference.
+        $em->wrapInTransaction(function () use ($em, $bus, $note, $request): void {
+            $em->persist($note);
+            $em->flush();
+            $bus->dispatch(new NoteCreated($note->getId()));
+            $bus->dispatch(new IndexNote($note->getId()));
+            if ($request->getPayload()->getBoolean('crash')) {
+                throw new \RuntimeException('Crashed after the dispatch and before the commit');
+            }
+        });
 
         return $this->json($note->toArray(), 201);
     }
